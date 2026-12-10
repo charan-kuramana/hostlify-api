@@ -193,7 +193,7 @@
                     <url>jdbc:postgresql://localhost:5432/hostlify-db</url>
                     <user>postgres</user>
                     <password>postgres</password>
-                    <cleanDisabled>false</cleanDisabled>
+                    <cleanDisabled>true</cleanDisabled>
                 </configuration>
             </plugin>
 

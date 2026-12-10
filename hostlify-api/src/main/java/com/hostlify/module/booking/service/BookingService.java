@@ -80,6 +80,29 @@ public class BookingService {
     public BookingCheckin allocateBed(Long hostellerAuthUserId, Long bedId,
                                       LocalDate checkInDate, BigDecimal rentAmount,
                                       BigDecimal advanceAmount, String advancePaymentMode, ShortStay shortStay) {
+        return allocateBed(hostellerAuthUserId, bedId, checkInDate, rentAmount, advanceAmount, advancePaymentMode, shortStay, BILL_FROM_MOVE_IN);
+    }
+
+    /** First rent bill: the move-in month (new resident), this month, or next month (already paid this month). */
+    public static final String BILL_FROM_MOVE_IN = "MOVE_IN";
+    public static final String BILL_FROM_THIS_MONTH = "THIS_MONTH";
+    public static final String BILL_FROM_NEXT_MONTH = "NEXT_MONTH";
+
+    @org.springframework.beans.factory.annotation.Autowired @org.springframework.context.annotation.Lazy
+    private com.hostlify.module.payment.service.PaymentService paymentService;
+
+    @Transactional
+    public BookingCheckin allocateBed(Long hostellerAuthUserId, Long bedId,
+                                      LocalDate checkInDate, BigDecimal rentAmount,
+                                      BigDecimal advanceAmount, String advancePaymentMode, ShortStay shortStay,
+                                      String billingStart) {
+        String billing = billingStart == null ? BILL_FROM_MOVE_IN : billingStart.trim().toUpperCase();
+        if (!java.util.List.of(BILL_FROM_MOVE_IN, BILL_FROM_THIS_MONTH, BILL_FROM_NEXT_MONTH).contains(billing)) {
+            throw new AppException("billingStart must be MOVE_IN, THIS_MONTH or NEXT_MONTH", HttpStatus.BAD_REQUEST);
+        }
+        if (checkInDate != null && checkInDate.isAfter(LocalDate.now().plusDays(60))) {
+            throw new AppException("Check-in date is too far in the future", HttpStatus.BAD_REQUEST);
+        }
         // 1. A new applicant, or someone who has checked out of their previous hostel (moving)
         HostellerProfile profile = profileRepo.findByAuthUserId(hostellerAuthUserId)
                 .orElseThrow(() -> new AppException("Hosteller profile not found", HttpStatus.NOT_FOUND));
@@ -173,6 +196,26 @@ public class BookingService {
             due.setDescription(shortStay.description());
             due.setStatus("UNPAID");
             dueRepo.save(due);
+        } else if (!BILL_FROM_MOVE_IN.equals(billing)) {
+            // Someone who already lives here (moving from paper/Excel): no bill for their old move-in month.
+            // THIS_MONTH → bill the current month on the hostel's due day; NEXT_MONTH → nothing now, the monthly run bills them.
+            if (BILL_FROM_THIS_MONTH.equals(billing)) {
+                LocalDate today = LocalDate.now();
+                boolean exists = dueRepo.findRentDue(profile.getId(), today.getYear(), today.getMonthValue())
+                        .filter(d -> java.util.Objects.equals(d.getHostelId(), hostel.getId())).isPresent();
+                if (!exists) {
+                    PaymentDue due = new PaymentDue();
+                    due.setHostellerId(profile.getId());
+                    due.setBookingId(saved.getId());
+                    due.setHostelId(hostel.getId());
+                    due.setPeriodMonth(today.getMonthValue());
+                    due.setPeriodYear(today.getYear());
+                    due.setDueDate(paymentService.rentDueDate(hostel.getId(), today.getMonthValue(), today.getYear()));
+                    due.setRentAmount(saved.getRentAmount());
+                    due.setStatus("UNPAID");
+                    dueRepo.save(due);
+                }
+            }
         } else if (!dueExists) {
             PaymentDue due = new PaymentDue();
             due.setHostellerId(profile.getId());
@@ -208,8 +251,20 @@ public class BookingService {
 
     @Transactional
     public BookingCheckin checkout(Long bookingId, String reason) {
+        return checkout(bookingId, reason, null);
+    }
+
+    /** @param checkoutDate the day they actually left (staff may record it late); null = today */
+    @Transactional
+    public BookingCheckin checkout(Long bookingId, String reason, LocalDate checkoutDate) {
         BookingCheckin booking = bookingRepo.findById(bookingId)
                 .orElseThrow(() -> new AppException("Booking not found", HttpStatus.NOT_FOUND));
+        if (checkoutDate != null) {
+            if (checkoutDate.isAfter(LocalDate.now())) throw new AppException("Check-out date can't be in the future", HttpStatus.BAD_REQUEST);
+            if (booking.getCheckinDate() != null && checkoutDate.isBefore(booking.getCheckinDate())) {
+                throw new AppException("Check-out date can't be before the check-in date", HttpStatus.BAD_REQUEST);
+            }
+        }
 
         if (!"ACTIVE".equals(booking.getStatus())) {
             throw new AppException("Booking is not active", HttpStatus.CONFLICT);
@@ -234,7 +289,7 @@ public class BookingService {
         }
 
         booking.setStatus("CHECKED_OUT");
-        booking.setCheckoutDate(LocalDate.now());
+        booking.setCheckoutDate(checkoutDate != null ? checkoutDate : LocalDate.now());
         booking.setCheckoutReason(reason);
         BookingCheckin saved = bookingRepo.save(booking);
 

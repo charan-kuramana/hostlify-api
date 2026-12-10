@@ -155,6 +155,7 @@ public class HostelController {
     @DeleteMapping("/floors/{id}")
     @PreAuthorize("hasRole('HOSTEL_STAFF')")
     public ApiResponse<Void> deleteFloor(@PathVariable Long id) {
+        HostelAccess.requireManagement();
         HostelAccess.requireStaffHostel(hostelService.getFloor(id).getHostelId());
         hostelService.deleteFloor(id);
         return ApiResponse.ok(null, "Floor deleted");
@@ -200,9 +201,34 @@ public class HostelController {
         return ApiResponse.ok(hostelService.createRoom(room));
     }
 
+    /** Staff: fix a room's name, sharing type or rent */
+    @PutMapping("/rooms/{id}")
+    @PreAuthorize("hasRole('HOSTEL_STAFF')")
+    public ApiResponse<Room> updateRoom(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        HostelAccess.requireManagement();
+        HostelAccess.requireStaffHostel(hostelService.getRoom(id).getHostelId());
+        Object rent = body.get("rentAmount");
+        java.math.BigDecimal r;
+        try { r = rent == null || rent.toString().isBlank() ? null : new java.math.BigDecimal(rent.toString()); }
+        catch (NumberFormatException e) { throw new com.hostlify.shared.exception.AppException("rentAmount must be a number", org.springframework.http.HttpStatus.BAD_REQUEST); }
+        return ApiResponse.ok(hostelService.updateRoom(id,
+                body.get("roomName") != null ? body.get("roomName").toString() : null,
+                body.get("roomType") != null ? body.get("roomType").toString() : null, r), "Room updated");
+    }
+
+    /** Staff: rename a bed */
+    @PutMapping("/beds/{id}")
+    @PreAuthorize("hasRole('HOSTEL_STAFF')")
+    public ApiResponse<Bed> renameBed(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        HostelAccess.requireManagement();
+        HostelAccess.requireStaffHostel(hostelService.getBed(id).getHostelId());
+        return ApiResponse.ok(hostelService.renameBed(id, body.get("bedName") != null ? body.get("bedName").toString() : null), "Bed renamed");
+    }
+
     @DeleteMapping("/rooms/{id}")
     @PreAuthorize("hasRole('HOSTEL_STAFF')")
     public ApiResponse<Void> deleteRoom(@PathVariable Long id) {
+        HostelAccess.requireManagement();
         HostelAccess.requireStaffHostel(hostelService.getRoom(id).getHostelId());
         hostelService.deleteRoom(id);
         return ApiResponse.ok(null, "Room deleted");
@@ -265,6 +291,7 @@ public class HostelController {
     @DeleteMapping("/beds/{id}")
     @PreAuthorize("hasRole('HOSTEL_STAFF')")
     public ApiResponse<Void> deleteBed(@PathVariable Long id) {
+        HostelAccess.requireManagement();
         HostelAccess.requireStaffHostel(hostelService.getBed(id).getHostelId());
         hostelService.deleteBed(id);
         return ApiResponse.ok(null, "Bed deleted");

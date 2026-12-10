@@ -81,12 +81,37 @@ public final class HostelAccess {
         }
     }
 
-    /** SUPERVISOR accounts have no access to finance (payments, expenses, payroll) or staff management. */
-    public static void denySupervisor() {
+    /** Staff who handle money: collect rent, see dues and payments, verify UPI. */
+    public static final List<String> FINANCE_ROLES = List.of("OWNER", "ADMIN", "MANAGER", "RECEPTIONIST");
+    /** Staff who run the business: expenses, payroll, staff, discounts, settings. */
+    public static final List<String> MANAGEMENT_ROLES = List.of("OWNER", "ADMIN", "MANAGER");
+    /** Staff who check residents in and out. */
+    public static final List<String> FRONT_DESK_ROLES = List.of("OWNER", "ADMIN", "MANAGER", "RECEPTIONIST", "SUPERVISOR");
+
+    private static void requireAnyOf(List<String> roles, String what) {
         UserPrincipal p = principal();
-        if (p.isStaff() && "SUPERVISOR".equals(p.getSubRole())) {
-            throw new AppException("Supervisors cannot access finance or staff management", HttpStatus.FORBIDDEN);
+        if (p.isSuperAdmin() || !p.isStaff()) return; // hostellers are limited by each endpoint's own checks
+        if (p.getSubRole() == null || !roles.contains(p.getSubRole())) {
+            throw new AppException("Your role (" + (p.getSubRole() == null ? "staff" : p.getSubRole().toLowerCase())
+                    + ") cannot " + what + ". Ask the owner or manager.", HttpStatus.FORBIDDEN);
         }
+    }
+
+    /** Money: owner, admin, manager, receptionist. (Kept under its old name; it used to block only supervisors.) */
+    public static void denySupervisor() {
+        requireFinance();
+    }
+
+    public static void requireFinance() {
+        requireAnyOf(FINANCE_ROLES, "handle payments");
+    }
+
+    public static void requireManagement() {
+        requireAnyOf(MANAGEMENT_ROLES, "do this");
+    }
+
+    public static void requireFrontDesk() {
+        requireAnyOf(FRONT_DESK_ROLES, "check residents in or out");
     }
 
     /** First hostel of a staff user, used when a request omits hostelId. */

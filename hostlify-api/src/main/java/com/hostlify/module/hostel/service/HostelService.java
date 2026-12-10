@@ -187,8 +187,50 @@ public class HostelService {
     @Transactional
     public void deleteFloor(Long id) {
         Floor floor = getFloor(id);
+        List<Room> rooms = getRoomsByFloor(id);
+        for (Room r : rooms) requireNoResidents(r);
+        for (Room r : rooms) deleteRoom(r.getId());
         floor.setDeleted(true);
         floorRepo.save(floor);
+    }
+
+    /** A room or bed someone lives in (or is booked into) can't be removed: their stay would lose its bed. */
+    private void requireNoResidents(Room room) {
+        boolean busy = getBedsByRoom(room.getId()).stream()
+                .anyMatch(b -> "OCCUPIED".equals(b.getStatus()) || "RESERVED".equals(b.getStatus()));
+        if (busy) throw new AppException("Room " + room.getRoomName()
+                + " has residents or a reserved bed. Move or check them out first.", HttpStatus.CONFLICT);
+    }
+
+    @Transactional
+    public Room updateRoom(Long id, String name, String roomType, java.math.BigDecimal rent) {
+        Room room = getRoom(id);
+        if (name != null) {
+            String n = name.trim();
+            if (n.isEmpty()) throw new AppException("Room name is required", HttpStatus.BAD_REQUEST);
+            boolean dup = getRoomsByFloor(room.getFloorId()).stream()
+                    .anyMatch(r -> !r.getId().equals(id) && n.equalsIgnoreCase(r.getRoomName()));
+            if (dup) throw new AppException("A room with this name already exists on this floor", HttpStatus.CONFLICT);
+            room.setRoomName(n);
+        }
+        if (roomType != null && !roomType.isBlank()) room.setRoomType(roomType.trim().toUpperCase());
+        if (rent != null) {
+            if (rent.signum() < 0) throw new AppException("Rent cannot be negative", HttpStatus.BAD_REQUEST);
+            room.setRentAmount(rent);
+        }
+        return roomRepo.save(room);
+    }
+
+    @Transactional
+    public Bed renameBed(Long id, String name) {
+        Bed bed = getBed(id);
+        String n = name == null ? "" : name.trim();
+        if (n.isEmpty()) throw new AppException("Bed name is required", HttpStatus.BAD_REQUEST);
+        boolean dup = getBedsByRoom(bed.getRoomId()).stream()
+                .anyMatch(b -> !b.getId().equals(id) && n.equalsIgnoreCase(b.getBedName()));
+        if (dup) throw new AppException("A bed with this name already exists in this room", HttpStatus.CONFLICT);
+        bed.setBedName(n);
+        return bedRepo.save(bed);
     }
 
     // ===== Room =====
@@ -201,6 +243,11 @@ public class HostelService {
     @Transactional
     public void deleteRoom(Long id) {
         Room room = getRoom(id);
+        requireNoResidents(room);
+        for (Bed b : getBedsByRoom(id)) {
+            b.setDeleted(true);
+            bedRepo.save(b);
+        }
         room.setDeleted(true);
         roomRepo.save(room);
     }
@@ -218,6 +265,9 @@ public class HostelService {
     @Transactional
     public void deleteBed(Long id) {
         Bed bed = getBed(id);
+        if ("OCCUPIED".equals(bed.getStatus()) || "RESERVED".equals(bed.getStatus())) {
+            throw new AppException("This bed has a resident or a reservation. Move or check them out first.", HttpStatus.CONFLICT);
+        }
         bed.setDeleted(true);
         bedRepo.save(bed);
     }

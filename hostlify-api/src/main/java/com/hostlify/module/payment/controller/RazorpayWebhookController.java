@@ -25,7 +25,7 @@ public class RazorpayWebhookController {
 
     private final PaymentService paymentService;
 
-    @Value("${app.razorpay.webhook-secret:test_webhook_secret}")
+    @Value("${app.razorpay.webhook-secret:}")
     private String webhookSecret;
 
     public RazorpayWebhookController(PaymentService paymentService) {
@@ -36,6 +36,12 @@ public class RazorpayWebhookController {
     public ResponseEntity<String> handleWebhook(
             @RequestBody String rawBody,
             @RequestHeader(value = "X-Razorpay-Signature", required = false) String signature) {
+
+        // 0. No secret configured: we cannot verify anything, so accept nothing
+        if (webhookSecret == null || webhookSecret.isBlank() || "test_webhook_secret".equals(webhookSecret)) {
+            log.warn("Razorpay webhook received but RAZORPAY_WEBHOOK_SECRET is not set — rejected");
+            return ResponseEntity.status(503).body("Webhook not configured");
+        }
 
         // 1. Verify HMAC signature — reject unsigned webhooks immediately
         if (signature == null || signature.isBlank()) {

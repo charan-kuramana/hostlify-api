@@ -21,6 +21,10 @@ public class SecurityConfig {
 
     private final JwtFilter jwtFilter;
 
+    /** Comma-separated web origins allowed to call the API (prod: https://your-domain). */
+    @org.springframework.beans.factory.annotation.Value("${app.cors-origins:${app.frontend-url:http://localhost:5173}}")
+    private String corsOrigins;
+
     public SecurityConfig(JwtFilter jwtFilter) {
         this.jwtFilter = jwtFilter;
     }
@@ -71,11 +75,8 @@ public class SecurityConfig {
     @Bean
     public org.springframework.web.cors.CorsConfigurationSource corsConfigurationSource() {
         org.springframework.web.cors.CorsConfiguration config = new org.springframework.web.cors.CorsConfiguration();
-        config.setAllowedOrigins(java.util.List.of(
-            "http://localhost:5173",
-            "https://app.hostlify.in",
-            "https://admin.hostlify.in"
-        ));
+        config.setAllowedOrigins(java.util.Arrays.stream(corsOrigins.split(","))
+            .map(String::trim).filter(s -> !s.isEmpty()).map(s -> s.replaceAll("/+$", "")).toList());
         config.setAllowedMethods(java.util.List.of("GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"));
         config.setAllowedHeaders(java.util.List.of("*"));
         config.setAllowCredentials(true);

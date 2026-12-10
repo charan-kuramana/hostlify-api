@@ -56,6 +56,7 @@ public class BookingController {
     @PreAuthorize("hasRole('HOSTEL_STAFF')")
     @Operation(summary = "Staff: allocate a bed to a PENDING hosteller (atomic, pessimistic lock)")
     public ApiResponse<BookingCheckin> allocate(@RequestBody Map<String, Object> body) {
+        HostelAccess.requireFrontDesk();
         Long hostellerAuthUserId = getLong(body, "hostellerAuthUserId");
         Long bedId = getLong(body, "bedId");
         // Staff may only allocate beds in their own hostel
@@ -79,8 +80,57 @@ public class BookingController {
         if (advance.signum() < 0) throw new com.hostlify.shared.exception.AppException(
                 "advanceAmount cannot be negative", org.springframework.http.HttpStatus.BAD_REQUEST);
         String paymentMode = (String) body.getOrDefault("advancePaymentMode", "CASH");
-        return ApiResponse.ok(bookingService.allocateBed(hostellerAuthUserId, bedId, checkIn, rent, advance, paymentMode),
+        String billingStart = body.get("billingStart") != null ? body.get("billingStart").toString() : null;
+        return ApiResponse.ok(bookingService.allocateBed(hostellerAuthUserId, bedId, checkIn, rent, advance, paymentMode, null, billingStart),
                 "Bed allocated successfully");
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.hostlify.module.booking.service.ResidentOnboardingService onboarding;
+
+    /**
+     * Staff: add a resident who has no app account yet (walk-in, or already living here) and give them a bed
+     * in one step. Returns their login (mobile number) and a one-time password to share with them.
+     */
+    @PostMapping("/add-resident")
+    @PreAuthorize("hasRole('HOSTEL_STAFF')")
+    @Operation(summary = "Staff: create a resident account and allocate a bed in one step")
+    public ApiResponse<Map<String, Object>> addResident(@RequestBody Map<String, Object> body) {
+        HostelAccess.requireFrontDesk();
+        Long bedId = getLong(body, "bedId");
+        HostelAccess.requireStaffHostel(hostelService.getBed(bedId).getHostelId());
+        String dateStr = (String) body.get("checkInDate");
+        LocalDate checkIn = dateStr != null && !dateStr.isBlank() ? LocalDate.parse(dateStr) : LocalDate.now();
+        BigDecimal rent = body.get("monthlyRent") != null && !body.get("monthlyRent").toString().isBlank()
+                ? new BigDecimal(body.get("monthlyRent").toString()) : null;
+        BigDecimal advance = body.get("advanceAmount") != null && !body.get("advanceAmount").toString().isBlank()
+                ? new BigDecimal(body.get("advanceAmount").toString()) : BigDecimal.ZERO;
+        if (rent != null && rent.signum() <= 0) throw new com.hostlify.shared.exception.AppException(
+                "monthlyRent must be greater than 0", org.springframework.http.HttpStatus.BAD_REQUEST);
+        if (advance.signum() < 0) throw new com.hostlify.shared.exception.AppException(
+                "advanceAmount cannot be negative", org.springframework.http.HttpStatus.BAD_REQUEST);
+        return ApiResponse.ok(onboarding.addResident(
+                str(body, "firstName"), str(body, "lastName"), str(body, "mobile"), str(body, "email"),
+                str(body, "gender"), str(body, "residentType"),
+                bedId, checkIn, rent, advance, str(body, "advancePaymentMode"), str(body, "billingStart")),
+                "Resident added");
+    }
+
+    /** Staff: new one-time password for a resident of their hostel (e.g. no email for the reset code). */
+    @PostMapping("/residents/{hostellerProfileId}/reset-password")
+    @PreAuthorize("hasRole('HOSTEL_STAFF')")
+    @Operation(summary = "Staff: reset a resident's password to a new one-time password")
+    public ApiResponse<Map<String, Object>> resetResidentPassword(@PathVariable Long hostellerProfileId) {
+        HostelAccess.requireFrontDesk();
+        HostellerProfile profile = profileRepo.findById(hostellerProfileId)
+                .orElseThrow(() -> new com.hostlify.shared.exception.AppException("Resident not found", org.springframework.http.HttpStatus.NOT_FOUND));
+        HostelAccess.requireStaffHostel(profile.getHostelId());
+        return ApiResponse.ok(onboarding.resetPassword(profile), "Password reset");
+    }
+
+    private static String str(Map<String, Object> body, String key) {
+        Object v = body.get(key);
+        return v == null ? null : v.toString();
     }
 
     /** Hosteller: get my active booking */
@@ -119,6 +169,7 @@ public class BookingController {
     @PreAuthorize("hasRole('HOSTEL_STAFF')")
     @Operation(summary = "Staff: extend a short stay to a later check-out date")
     public ApiResponse<BookingCheckin> extend(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        HostelAccess.requireFrontDesk();
         HostelAccess.requireStaffHostel(bookingService.getById(id).getHostelId());
         LocalDate end;
         try { end = LocalDate.parse(String.valueOf(body.get("checkOutDate"))); }
@@ -132,8 +183,14 @@ public class BookingController {
     @Operation(summary = "Staff: checkout a hosteller")
     public ApiResponse<BookingCheckin> checkout(@PathVariable Long id,
                                                  @RequestBody(required = false) Map<String, String> body) {
+        HostelAccess.requireFrontDesk();
         HostelAccess.requireStaffHostel(bookingService.getById(id).getHostelId());
-        return ApiResponse.ok(bookingService.checkout(id, body != null ? body.get("reason") : null));
+        LocalDate date = null;
+        if (body != null && body.get("checkoutDate") != null && !body.get("checkoutDate").isBlank()) {
+            try { date = LocalDate.parse(body.get("checkoutDate")); }
+            catch (Exception e) { throw new com.hostlify.shared.exception.AppException("checkoutDate must be YYYY-MM-DD", org.springframework.http.HttpStatus.BAD_REQUEST); }
+        }
+        return ApiResponse.ok(bookingService.checkout(id, body != null ? body.get("reason") : null, date));
     }
 
     /** Staff: cancel a pending/active booking */
@@ -141,6 +198,7 @@ public class BookingController {
     @PreAuthorize("hasRole('HOSTEL_STAFF')")
     @Operation(summary = "Staff: cancel a booking")
     public ApiResponse<BookingCheckin> cancel(@PathVariable Long id) {
+        HostelAccess.requireFrontDesk();
         HostelAccess.requireStaffHostel(bookingService.getById(id).getHostelId());
         return ApiResponse.ok(bookingService.cancelAllocation(id));
     }

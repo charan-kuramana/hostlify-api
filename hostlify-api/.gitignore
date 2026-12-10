@@ -31,3 +31,8 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Deploy secrets ###
+deploy/.env
+deploy/aadhaar-certs/
+uploads/

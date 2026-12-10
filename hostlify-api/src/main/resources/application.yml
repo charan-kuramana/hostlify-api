@@ -2,8 +2,7 @@ server:
   port: 8090
 
 spring:
-  profiles:
-    active: dev
+  # No default profile: run with SPRING_PROFILES_ACTIVE=dev locally (docker-compose.yml does) and =prod on the server.
   servlet:
     multipart:
       # Uploads are capped at 5 MB in code (clear 413 message); this outer limit just bounds the request
@@ -42,7 +41,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health,info
 
 app:
   jwt:
@@ -53,7 +52,7 @@ app:
     refresh-expiry-ms: 2592000000
   notification:
     skip-email: ${SKIP_EMAIL:false}
-    skip-sms: false
+    skip-sms: true
   mail:
     # Must be a sender address verified in your SMTP provider (Brevo: Senders & IP)
     from: ${MAIL_FROM:Hostlify <no-reply@hostlify.in>}
