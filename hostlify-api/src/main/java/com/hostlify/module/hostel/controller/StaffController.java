@@ -73,7 +73,7 @@ public class StaffController {
     @Operation(summary = "Staff: list all staff members for a hostel")
     public ApiResponse<List<Map<String, Object>>> getStaff(@PathVariable Long hostelId) {
         HostelAccess.requireStaffHostel(hostelId);
-        HostelAccess.denySupervisor();
+        HostelAccess.requireManagement();
         List<StaffAssignment> assignments = assignmentRepo.findByHostelIdAndIsActiveTrue(hostelId);
         List<Map<String, Object>> result = new ArrayList<>();
         for (StaffAssignment sa : assignments) {
@@ -97,7 +97,9 @@ public class StaffController {
     public ApiResponse<Map<String, Object>> createStaff(@RequestBody Map<String, Object> body) {
         UserPrincipal p = getPrincipal();
         String email = (String) body.get("email");
-        String password = (String) body.getOrDefault("password", "Hostlify@123");
+        String password = (String) body.get("password");
+        // No password typed: a random one-time password (shown once to the owner), never a shared default
+        if (password == null || password.isBlank()) password = com.hostlify.module.auth.service.AuthUserService.tempPassword() + "!";
         String mobile = (String) body.get("mobile");
         String subRole = (String) body.getOrDefault("subRole", "MANAGER");
         Long hostelId = p != null && !p.getHostelIds().isEmpty() ? p.getHostelIds().get(0) : null;

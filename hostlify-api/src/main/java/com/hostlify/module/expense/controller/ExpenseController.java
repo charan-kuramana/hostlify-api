@@ -43,7 +43,7 @@ public class ExpenseController {
     @Operation(summary = "Staff: add an expense record")
     public ApiResponse<ExpenseRecord> addExpense(@RequestBody ExpenseRecord expense) {
         UserPrincipal p = getPrincipal();
-        HostelAccess.denySupervisor();
+        HostelAccess.requireManagement();
         if (p != null) {
             if (expense.getHostelId() == null && p.getHostelIds() != null && !p.getHostelIds().isEmpty()) {
                 expense.setHostelId(p.getHostelIds().get(0));
@@ -74,7 +74,7 @@ public class ExpenseController {
     public ApiResponse<List<ExpenseRecord>> getExpenses(@PathVariable Long hostelId,
                                                          @RequestParam(required = false) Integer month,
                                                          @RequestParam(required = false) Integer year) {
-        HostelAccess.denySupervisor();
+        HostelAccess.requireManagement();
         HostelAccess.requireStaffHostel(hostelId);
         // Default to the current month (missing params used to surface as a 500)
         if (month == null) month = java.time.LocalDate.now().getMonthValue();
@@ -87,7 +87,7 @@ public class ExpenseController {
     public ApiResponse<Map<String, Object>> getSummary(@PathVariable Long hostelId,
                                                          @RequestParam(required = false) Integer month,
                                                          @RequestParam(required = false) Integer year) {
-        HostelAccess.denySupervisor();
+        HostelAccess.requireManagement();
         HostelAccess.requireStaffHostel(hostelId);
         if (month == null) month = java.time.LocalDate.now().getMonthValue();
         if (year == null) year = java.time.LocalDate.now().getYear();
@@ -100,7 +100,7 @@ public class ExpenseController {
     @Operation(summary = "Staff: add a new employee")
     public ApiResponse<ExpenseEmployee> addEmployee(@RequestBody Map<String, Object> body) {
         UserPrincipal p = getPrincipal();
-        HostelAccess.denySupervisor();
+        HostelAccess.requireManagement();
 
         ExpenseEmployee employee = new ExpenseEmployee();
 
@@ -149,7 +149,7 @@ public class ExpenseController {
     @GetMapping("/api/v1/employee/hostel/{hostelId}")
     @Operation(summary = "Staff: list all employees for a hostel")
     public ApiResponse<List<ExpenseEmployee>> getEmployees(@PathVariable Long hostelId) {
-        HostelAccess.denySupervisor();
+        HostelAccess.requireManagement();
         HostelAccess.requireStaffHostel(hostelId);
         return ApiResponse.ok(expenseService.getEmployees(hostelId));
     }
@@ -158,7 +158,7 @@ public class ExpenseController {
     @Operation(summary = "Staff: update employee details")
     public ApiResponse<ExpenseEmployee> updateEmployee(@PathVariable Long id,
                                                         @RequestBody ExpenseEmployee req) {
-        HostelAccess.denySupervisor();
+        HostelAccess.requireManagement();
         HostelAccess.requireStaffHostel(expenseService.getEmployee(id).getHostelId());
         return ApiResponse.ok(expenseService.updateEmployee(id, req));
     }
@@ -166,7 +166,7 @@ public class ExpenseController {
     @DeleteMapping("/api/v1/employee/{id}")
     @Operation(summary = "Staff: deactivate an employee (soft delete)")
     public ApiResponse<Void> deactivateEmployee(@PathVariable Long id) {
-        HostelAccess.denySupervisor();
+        HostelAccess.requireManagement();
         HostelAccess.requireStaffHostel(expenseService.getEmployee(id).getHostelId());
         expenseService.deactivateEmployee(id);
         return ApiResponse.ok(null, "Employee deactivated");
@@ -178,7 +178,7 @@ public class ExpenseController {
     @Operation(summary = "Staff: record monthly salary for an employee")
     public ApiResponse<ExpenseSalaryRecord> recordSalary(@PathVariable Long employeeId,
                                                           @RequestBody Map<String, Object> body) {
-        HostelAccess.denySupervisor();
+        HostelAccess.requireManagement();
         HostelAccess.requireStaffHostel(expenseService.getEmployee(employeeId).getHostelId());
         int month = ((Number) body.get("month")).intValue();
         int year = ((Number) body.get("year")).intValue();
@@ -203,7 +203,7 @@ public class ExpenseController {
     public ApiResponse<List<ExpenseSalaryRecord>> getMonthlySalaries(@PathVariable Long hostelId,
                                                                        @RequestParam int month,
                                                                        @RequestParam int year) {
-        HostelAccess.denySupervisor();
+        HostelAccess.requireManagement();
         HostelAccess.requireStaffHostel(hostelId);
         return ApiResponse.ok(expenseService.getMonthlySalariesForHostel(hostelId, month, year));
     }
@@ -213,7 +213,7 @@ public class ExpenseController {
     public ApiResponse<Map<String, Object>> getPayroll(@PathVariable Long hostelId,
                                                         @RequestParam int month,
                                                         @RequestParam int year) {
-        HostelAccess.denySupervisor();
+        HostelAccess.requireManagement();
         HostelAccess.requireStaffHostel(hostelId);
         return ApiResponse.ok(expenseService.getPayrollSummary(hostelId, month, year));
     }

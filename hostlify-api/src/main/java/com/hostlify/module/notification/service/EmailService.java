@@ -51,6 +51,7 @@ public class EmailService {
      */
     public void sendEmail(String to, String subject, String body, String attachmentName, byte[] attachment) {
         if (to == null || to.isBlank()) return;
+        if (to.toLowerCase().endsWith("@no-email.hostlify.local")) return; // resident added by staff without an email
         if (!isEnabled()) {
             log.info("[EMAIL SKIPPED] to={} subject='{}'{}", to, subject,
                     attachmentName != null ? " attachment=" + attachmentName : "");

@@ -43,6 +43,35 @@ public class AuthUserService {
         return email == null ? null : email.trim().toLowerCase();
     }
 
+    /** Residents added by staff without an email get an internal address here; nothing is ever emailed to it. */
+    public static final String NO_EMAIL_DOMAIN = "@no-email.hostlify.local";
+
+    public static boolean isPlaceholderEmail(String email) {
+        return email != null && email.toLowerCase().endsWith(NO_EMAIL_DOMAIN);
+    }
+
+    /** Last 10 digits of an Indian mobile number, or null if it doesn't look like one. */
+    public static String mobile10(String s) {
+        if (s == null) return null;
+        String d = s.replaceAll("[^0-9]", "");
+        if (d.length() < 10) return null;
+        d = d.substring(d.length() - 10);
+        return d.matches("[6-9][0-9]{9}") ? d : null;
+    }
+
+    /**
+     * Login id → the account's email. Accepts an email, or a mobile number when exactly one account
+     * (of that role) has it. Returns null when nothing (or more than one account) matches.
+     */
+    private String resolveLoginEmail(String identifier, String role) {
+        if (identifier == null || identifier.isBlank()) return null;
+        if (identifier.contains("@")) return normalizeEmail(identifier);
+        String m = mobile10(identifier);
+        if (m == null) return null;
+        List<AuthUser> found = userRepository.findByMobile10(m, role);
+        return found.size() == 1 ? found.get(0).getEmail() : null;
+    }
+
     private static String lockedMessage(LocalDateTime until) {
         return "Too many failed login attempts. Your account is locked until "
                 + until.format(java.time.format.DateTimeFormatter.ofPattern("d MMM, h:mm a", java.util.Locale.ENGLISH))
@@ -112,7 +141,12 @@ public class AuthUserService {
     // noRollbackFor: the failed-attempt counter / lock must be persisted even though we throw
     @Transactional(noRollbackFor = AppException.class)
     public AuthResponse login(LoginRequest request, String expectedRole) {
-        AuthUser user = userRepository.findByEmail(normalizeEmail(request.getEmail()))
+        String loginEmail = resolveLoginEmail(request.getEmail(), expectedRole);
+        if (loginEmail == null && request.getEmail() != null && !request.getEmail().contains("@")
+                && mobile10(request.getEmail()) != null && userRepository.findByMobile10(mobile10(request.getEmail()), expectedRole).size() > 1) {
+            throw new AppException("More than one account uses this mobile number. Please log in with your email.", HttpStatus.UNAUTHORIZED);
+        }
+        AuthUser user = (loginEmail == null ? java.util.Optional.<AuthUser>empty() : userRepository.findByEmail(loginEmail))
                 .orElseThrow(() -> new AppException("Invalid credentials", HttpStatus.UNAUTHORIZED));
 
         if (!expectedRole.equals(user.getRole())) {
@@ -163,8 +197,10 @@ public class AuthUserService {
 
     @Transactional
     public void forgotPassword(String email) {
-        email = normalizeEmail(email);
-        // Unknown email: respond exactly like a known one so accounts can't be enumerated
+        email = resolveLoginEmail(email, null);
+        // Unknown email: respond exactly like a known one so accounts can't be enumerated.
+        // No real email (added by staff): the hostel resets the password instead.
+        if (email == null || isPlaceholderEmail(email)) return;
         AuthUser user = userRepository.findByEmail(email).orElse(null);
         if (user == null) return;
 
@@ -196,7 +232,8 @@ public class AuthUserService {
         if (newPassword.length() < 8) {
             throw new AppException("Password must be at least 8 characters", HttpStatus.BAD_REQUEST);
         }
-        AuthUser user = userRepository.findByEmail(normalizeEmail(email))
+        String resolved = resolveLoginEmail(email, null);
+        AuthUser user = (resolved == null ? java.util.Optional.<AuthUser>empty() : userRepository.findByEmail(resolved))
                 .orElseThrow(() -> new AppException("Invalid or expired OTP", HttpStatus.BAD_REQUEST));
 
         OtpToken otp = otpTokenRepository
@@ -228,6 +265,97 @@ public class AuthUserService {
         user.setSessionsRevokedAt(LocalDateTime.now()); // sign out every existing session
         userRepository.save(user);
         refreshTokenRepository.revokeAllByUserId(user.getId());
+    }
+
+    /** Readable one-time password staff can read out or WhatsApp, e.g. "Mint-4827". */
+    public static String tempPassword() {
+        String[] words = {"Mint", "Lime", "Rose", "Sky", "Teal", "Sun", "Leaf", "Wave", "Star", "Moon", "Rain", "Pine"};
+        java.security.SecureRandom r = new java.security.SecureRandom();
+        return words[r.nextInt(words.length)] + "-" + (1000 + r.nextInt(9000)) + (char) ('a' + r.nextInt(26));
+    }
+
+    /**
+     * Staff "Add resident": creates a resident login (PENDING until a bed is allocated) for someone who
+     * walked in or already lives in the hostel. Email is optional; they log in with their mobile number.
+     */
+    @Transactional
+    public Map<String, Object> createResidentAccount(String firstName, String lastName, String mobile, String email,
+                                                     String gender, String residentType) {
+        String m = mobile10(mobile);
+        if (m == null) throw new AppException("Enter a valid 10-digit mobile number", HttpStatus.BAD_REQUEST);
+        if (firstName == null || firstName.isBlank()) throw new AppException("First name is required", HttpStatus.BAD_REQUEST);
+        if (!userRepository.findByMobile10(m, "HOSTELLER").isEmpty()) {
+            throw new AppException("A resident account with this mobile number already exists. Use \"Find applicant\" to allocate them a bed.",
+                    HttpStatus.CONFLICT);
+        }
+        String mail = email == null || email.isBlank() ? null : normalizeEmail(email);
+        if (mail != null && !mail.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) throw new AppException("Invalid email", HttpStatus.BAD_REQUEST);
+        if (mail != null && userRepository.existsByEmail(mail)) {
+            throw new AppException("This email is already registered. Use \"Find applicant\" to allocate them a bed.", HttpStatus.CONFLICT);
+        }
+        if (mail == null) mail = "m" + m + "-" + java.util.UUID.randomUUID().toString().substring(0, 6) + NO_EMAIL_DOMAIN;
+        String password = tempPassword();
+
+        AuthUser user = new AuthUser();
+        user.setUuid(java.util.UUID.randomUUID().toString());
+        user.setEmail(mail);
+        user.setMobile(m);
+        user.setPasswordHash(passwordEncoder.encode(password));
+        user.setRole("HOSTELLER");
+        user.setStatus("PENDING");
+        user = userRepository.save(user);
+
+        HostellerProfile profile = new HostellerProfile();
+        profile.setAuthUserId(user.getId());
+        profile.setFirstName(firstName.trim());
+        profile.setLastName(lastName == null || lastName.isBlank() ? null : lastName.trim());
+        profile.setEmail(mail);
+        profile.setMobile(m);
+        if (gender != null && !gender.isBlank()) profile.setGender(gender.trim().toUpperCase());
+        if (residentType != null && !residentType.isBlank()) profile.setUserType(residentType.trim().toUpperCase());
+        profile = hostellerProfileRepository.save(profile);
+
+        Map<String, Object> out = new HashMap<>();
+        out.put("authUserId", user.getId());
+        out.put("profileId", profile.getId());
+        out.put("loginId", m);
+        out.put("tempPassword", password);
+        out.put("hasEmail", !isPlaceholderEmail(mail));
+        return out;
+    }
+
+    /** Signed-in user changes their own password. Signs out other sessions (their refresh tokens). */
+    @Transactional
+    public AuthResponse changePassword(Long userId, String current, String next) {
+        AuthUser user = userRepository.findById(userId)
+                .orElseThrow(() -> new AppException("Account not found", HttpStatus.NOT_FOUND));
+        if (current == null || !passwordEncoder.matches(current, user.getPasswordHash())) {
+            throw new AppException("Current password is wrong", HttpStatus.BAD_REQUEST);
+        }
+        if (next == null || next.length() < 8) throw new AppException("New password must be at least 8 characters", HttpStatus.BAD_REQUEST);
+        if (next.equals(current)) throw new AppException("New password must be different", HttpStatus.BAD_REQUEST);
+        user.setPasswordHash(passwordEncoder.encode(next));
+        user.setFailedAttempts(0);
+        user.setLockedUntil(null);
+        userRepository.save(user);
+        refreshTokenRepository.revokeAllByUserId(user.getId());
+        return buildAuthResponse(user); // fresh tokens for this device; other devices must log in again
+    }
+
+    /** Staff: give a resident a new one-time password (e.g. they have no email for the reset code). */
+    @Transactional
+    public String resetResidentPassword(Long authUserId) {
+        AuthUser user = userRepository.findById(authUserId)
+                .orElseThrow(() -> new AppException("Resident not found", HttpStatus.NOT_FOUND));
+        if (!"HOSTELLER".equals(user.getRole())) throw new AppException("Only resident passwords can be reset here", HttpStatus.FORBIDDEN);
+        String password = tempPassword();
+        user.setPasswordHash(passwordEncoder.encode(password));
+        user.setLockedUntil(null);
+        user.setFailedAttempts(0);
+        user.setSessionsRevokedAt(LocalDateTime.now());
+        userRepository.save(user);
+        refreshTokenRepository.revokeAllByUserId(user.getId());
+        return password;
     }
 
     @Transactional

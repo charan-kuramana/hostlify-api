@@ -1,0 +1,67 @@
+# Production stack for one small VPS (2 vCPU / 4 GB is plenty for dozens of hostels).
+# Layout on the server:  /opt/hostlify/hostlify-api  and  /opt/hostlify/hostlify-web  (both git clones)
+# Run from /opt/hostlify/hostlify-api/deploy:   docker compose -f docker-compose.prod.yml --env-file .env up -d --build
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: hostlify
+      POSTGRES_USER: hostlify
+      POSTGRES_PASSWORD: ${DB_PASS:?set DB_PASS in .env}
+      TZ: Asia/Kolkata
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # No "ports:" on purpose: the database is reachable only from the API container, never from the internet.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hostlify -d hostlify"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: &logs
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  api:
+    build: ..
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_URL: jdbc:postgresql://db:5432/hostlify
+      DB_USER: hostlify
+      DB_NAME: hostlify
+      DB_HOST: db
+      DB_PORT: "5432"
+      APP_STORAGE_LOCAL_DIR: /data/uploads
+      APP_AADHAAR_CERT_DIR: /data/aadhaar-certs
+      TZ: Asia/Kolkata
+    volumes:
+      - uploads:/data/uploads
+      - ./aadhaar-certs:/data/aadhaar-certs:ro
+    logging: *logs
+
+  web:
+    build: ${WEB_DIR:-../../hostlify-web}   # path to the hostlify-web clone
+    restart: unless-stopped
+    depends_on: [api]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging: *logs
+
+volumes:
+  pgdata:
+  uploads:
+  caddy_data:
+  caddy_config:

@@ -315,6 +315,7 @@ public class PaymentController {
     @Operation(summary = "Staff: list pending dues for a hostel")
     public ApiResponse<List<PaymentDue>> getPendingByHostel(@PathVariable Long hostelId) {
         HostelAccess.requireStaffHostel(hostelId);
+        HostelAccess.requireFinance();
         return ApiResponse.ok(paymentService.getPendingDuesByHostel(hostelId));
     }
 
@@ -323,6 +324,7 @@ public class PaymentController {
     @Operation(summary = "Staff: all dues (paid + unpaid) for a hostel")
     public ApiResponse<List<PaymentDue>> getAllDuesByHostel(@PathVariable Long hostelId) {
         HostelAccess.requireStaffHostel(hostelId);
+        HostelAccess.requireFinance();
         return ApiResponse.ok(paymentService.getAllDuesByHostel(hostelId));
     }
 
@@ -331,6 +333,7 @@ public class PaymentController {
     @Operation(summary = "Staff: all payments received for a hostel")
     public ApiResponse<List<Map<String, Object>>> getRecordsByHostel(@PathVariable Long hostelId) {
         HostelAccess.requireStaffHostel(hostelId);
+        HostelAccess.requireFinance();
         return ApiResponse.ok(paymentService.getRecordsByHostel(hostelId));
     }
 
@@ -340,7 +343,7 @@ public class PaymentController {
     @PreAuthorize("hasRole('HOSTEL_STAFF')")
     @Operation(summary = "Staff: apply a discount or late fee to a payment due")
     public ApiResponse<?> adjustDue(@PathVariable Long id, @RequestBody Map<String, Object> body) {
-        HostelAccess.denySupervisor();
+        HostelAccess.requireManagement(); // discounts and waivers: owner / admin / manager only
         HostelAccess.requireStaffHostel(paymentService.getDue(id).getHostelId());
         BigDecimal amount = new BigDecimal(body.get("adjustmentAmount").toString());
         String type = (String) body.get("adjustmentType"); // DISCOUNT | LATE_FEE
@@ -368,6 +371,7 @@ public class PaymentController {
     @GetMapping("/dues/hosteller/{hostellerId}")
     @PreAuthorize("hasRole('HOSTEL_STAFF')")
     public ApiResponse<List<PaymentDue>> getDuesByHosteller(@PathVariable Long hostellerId) {
+        HostelAccess.requireFinance();
         UserPrincipal p = getPrincipal();
         return ApiResponse.ok(paymentService.getDuesByHosteller(hostellerId).stream()
                 .filter(d -> p.isSuperAdmin() || (p.getHostelIds() != null && p.getHostelIds().contains(d.getHostelId())))
@@ -377,6 +381,7 @@ public class PaymentController {
     @GetMapping("/dues/{id}")
     @PreAuthorize("hasRole('HOSTEL_STAFF')")
     public ApiResponse<PaymentDue> getDue(@PathVariable Long id) {
+        HostelAccess.requireFinance();
         PaymentDue due = paymentService.getDue(id);
         HostelAccess.requireStaffHostel(due.getHostelId());
         return ApiResponse.ok(due);
@@ -393,9 +398,8 @@ public class PaymentController {
     @PutMapping("/dues/{id}/mark-paid")
     @PreAuthorize("hasRole('HOSTEL_STAFF')")
     public ApiResponse<PaymentDue> markPaid(@PathVariable Long id) {
-        HostelAccess.denySupervisor();
-        HostelAccess.requireStaffHostel(paymentService.getDue(id).getHostelId());
-        return ApiResponse.ok(paymentService.markPaid(id));
+        // Marked dues PAID without a payment record, so the money never showed in collections. Record the payment instead.
+        throw new com.hostlify.shared.exception.AppException("Use POST /payment/cash to record the payment", org.springframework.http.HttpStatus.GONE);
     }
 
     @GetMapping("/orders/hosteller/{hostellerId}")

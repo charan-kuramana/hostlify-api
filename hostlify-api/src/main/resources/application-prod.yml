@@ -1,6 +1,66 @@
-# Production environment configuration
+# Production configuration. Every secret below has NO default on purpose:
+# if one is missing the API refuses to start instead of running with a guessable value.
 spring:
   datasource:
     url: ${DB_URL}
     username: ${DB_USER}
     password: ${DB_PASS}
+  jpa:
+    properties:
+      hibernate:
+        format_sql: false
+        jdbc:
+          time_zone: Asia/Kolkata
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+
+server:
+  forward-headers-strategy: framework   # behind Caddy/nginx: trust X-Forwarded-Proto for https links
+  error:
+    include-stacktrace: never
+    include-message: never
+
+app:
+  jwt:
+    secret: ${JWT_SECRET}                       # 64+ random chars: openssl rand -base64 48
+  # Owners' payment-gateway secrets are encrypted with this. Set once and never change it.
+  gateway-encryption-key: ${GATEWAY_ENCRYPTION_KEY}
+  frontend-url: ${APP_FRONTEND_URL}             # e.g. https://hostlify.in
+  cors-origins: ${APP_CORS_ORIGINS:${APP_FRONTEND_URL}}
+  api-base-url: ${APP_API_BASE_URL:${APP_FRONTEND_URL}}   # signed file links are built on this
+  notification:
+    skip-email: ${SKIP_EMAIL:false}
+    skip-sms: true                              # no SMS provider yet (free-only)
+  storage:
+    # Free option: files on the server's disk (a Docker volume that is backed up nightly).
+    # Set AZURE_BLOB_CONNECTION_STRING and leave this empty to use Azure instead.
+    local-dir: ${APP_STORAGE_LOCAL_DIR:/data/uploads}
+  razorpay:
+    # Platform keys: owners' plan billing only (residents pay into each owner's own gateway).
+    # Leave empty until you have them; plan checkout then shows an error and offline payment still works.
+    key-id: ${RAZORPAY_KEY_ID:}
+    key-secret: ${RAZORPAY_KEY_SECRET:}
+    webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:}
+  bootstrap:
+    superadmin-email: ${BOOTSTRAP_SUPERADMIN_EMAIL:}
+    superadmin-password: ${BOOTSTRAP_SUPERADMIN_PASSWORD:}
+    superadmin-mobile: ${BOOTSTRAP_SUPERADMIN_MOBILE:}
+
+logging:
+  level:
+    root: INFO
+    com.hostlify: INFO
+    org.hibernate.SQL: WARN

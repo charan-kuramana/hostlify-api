@@ -44,7 +44,7 @@ public class OpsController {
     @Operation(summary = "Employees with their attendance mark for a date (default today)")
     public ApiResponse<List<Map<String, Object>>> day(@PathVariable Long hostelId, @RequestParam(required = false) String date) {
         HostelAccess.requireStaffHostel(hostelId);
-        HostelAccess.denySupervisor();
+        HostelAccess.requireManagement();
         return ApiResponse.ok(attendance.day(hostelId, date == null ? DateUtils.todayKolkata() : date(date)));
     }
 
@@ -64,7 +64,7 @@ public class OpsController {
     @Operation(summary = "Month summary per employee with paid days and suggested salary deduction")
     public ApiResponse<Map<String, Object>> month(@PathVariable Long hostelId, @RequestParam int year, @RequestParam int month) {
         HostelAccess.requireStaffHostel(hostelId);
-        HostelAccess.denySupervisor();
+        HostelAccess.requireManagement();
         period(year, month);
         return ApiResponse.ok(attendance.month(hostelId, year, month));
     }
@@ -74,7 +74,7 @@ public class OpsController {
     public ResponseEntity<byte[]> slip(@PathVariable Long salaryRecordId) {
         ExpenseSalaryRecord rec = attendance.salaryRecord(salaryRecordId);
         HostelAccess.requireStaffHostel(rec.getHostelId());
-        HostelAccess.denySupervisor();
+        HostelAccess.requireManagement();
         ExpenseEmployee e = attendance.employee(rec.getEmployeeId());
         byte[] pdf = slips.slip(rec, e, attendance.counts(e.getId(), YearMonth.of(rec.getPeriodYear(), rec.getPeriodMonth())));
         String file = "salary-slip-" + e.getName().replaceAll("[^A-Za-z0-9]+", "-") + "-" + rec.getPeriodYear() + "-" + rec.getPeriodMonth() + ".pdf";
@@ -89,7 +89,7 @@ public class OpsController {
     public ApiResponse<Map<String, Object>> meterMonth(@PathVariable Long hostelId, @RequestParam String type,
                                                        @RequestParam int year, @RequestParam int month) {
         HostelAccess.requireStaffHostel(hostelId);
-        HostelAccess.denySupervisor();
+        HostelAccess.requireManagement();
         period(year, month);
         return ApiResponse.ok(meters.month(hostelId, type, year, month));
     }
@@ -98,14 +98,14 @@ public class OpsController {
     @Operation(summary = "Save a room's reading {roomId, meterType, year, month, previousReading, currentReading, ratePerUnit, fixedCharge?}")
     public ApiResponse<MeterReading> saveReading(@PathVariable Long hostelId, @RequestBody Map<String, Object> body) {
         HostelAccess.requireStaffHostel(hostelId);
-        HostelAccess.denySupervisor();
+        HostelAccess.requireManagement();
         return ApiResponse.ok(meters.save(hostelId, body, HostelAccess.principal().getUserId()), "Reading saved");
     }
 
     @DeleteMapping("/meters/{id}")
     public ApiResponse<Void> deleteReading(@PathVariable Long id) {
         HostelAccess.requireStaffHostel(meters.reading(id).getHostelId());
-        HostelAccess.denySupervisor();
+        HostelAccess.requireManagement();
         meters.delete(id);
         return ApiResponse.ok(null, "Reading deleted");
     }
@@ -129,7 +129,7 @@ public class OpsController {
     @Operation(summary = "Collection rate, overdue ageing and occupancy trend (last 6 months)")
     public ApiResponse<Map<String, Object>> insights(@PathVariable Long hostelId) {
         HostelAccess.requireStaffHostel(hostelId);
-        HostelAccess.denySupervisor();
+        HostelAccess.requireManagement();
         return ApiResponse.ok(insights.forHostel(hostelId));
     }
 
